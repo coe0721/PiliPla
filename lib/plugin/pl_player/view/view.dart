@@ -1858,12 +1858,58 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         ],
 
         Obx(() {
+          if (!isLive &&
+              plPlayerController.dataStatus.error &&
+              widget.videoDetailController != null &&
+              !videoDetailController.isFileSource) {
+            return Center(
+              child: Material(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        '视频未能正常播放',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                videoDetailController.retryPlayback(),
+                            child: const Text(
+                              '重新获取地址',
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => videoDetailController
+                                .retryPlayback(compatible: true),
+                            child: const Text(
+                              '兼容播放',
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
           if (plPlayerController.dataStatus.loading ||
               (plPlayerController.isBuffering.value &&
                   plPlayerController.playerStatus.isPlaying)) {
             return Center(
               child: GestureDetector(
-                onTap: plPlayerController.refreshPlayer,
+                onTap: plPlayerController.dataStatus.loading
+                    ? null
+                    : plPlayerController.refreshPlayer,
                 child: Container(
                   padding: const EdgeInsets.all(20),
                   decoration: const BoxDecoration(

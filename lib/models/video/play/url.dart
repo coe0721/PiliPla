@@ -96,6 +96,17 @@ class PlayUrlModel {
     );
   }
 
+  VideoItem selectCompatibleVideo() {
+    final videos = dash!.video!;
+    final avc = videos.where((v) => v.format == VideoDecodeFormatType.AVC);
+    final pool = avc.isEmpty ? videos : avc;
+    final target = VideoQuality.high720.code;
+    return pool.reduce((a, b) {
+      if (a.id > target) return b.id < a.id ? b : a;
+      return b.id <= target && b.id > a.id ? b : a;
+    });
+  }
+
   // 补上只有流、没有菜单描述的画质。编码菜单只展示可播放的编码。
   void syncFormats() {
     final formats = supportFormats ??= [];

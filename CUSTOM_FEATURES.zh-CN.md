@@ -2,10 +2,11 @@
 
 本版本合入了 [PiliPlus 2.2.1 正式版](https://github.com/bggRGjQaUbCoE/PiliPlus/releases/tag/2.2.1) 的完整源码，基线为 `217fb54f51f6764176319bbdedab2a7522d75401`。
 
-## 2.2.1+7 播放更新
+## 2.2.1+9 播放更新
 
 - 使用上游 2.2.1 的界面、播放接口和播放器依赖。保留画质和音质菜单所需的元数据，播放和下载前再剔除没有可用地址的流。
-- 根据真实可用的视频流选择画质和编码。空响应尝试一次普通 1080P 请求。网络链接打开失败且没有播放进展时，优先用接口提供的备用链接重试一次。
+- 根据真实可用的视频流选择画质和编码。空响应尝试一次普通 1080P 请求。点播选择“备用URL”时只使用接口给出的原始地址。检测播放进度与缓冲增长，打开失败时最多自动换线两次。能定位故障音轨或视频轨时仅切换对应地址。
+- 持续无法播放时可点“重新获取地址”刷新链接，或点“兼容播放”尝试 AVC、720P 和 Android 软件解码。仅作用于本次播放，不改全局偏好。明确打开失败的 bilivideo.com 节点在内存中暂避三分钟，重新选择 CDN 即清除。
 - Android 每次打开视频重新读取硬解设置。未单独配置时优先尝试 MediaCodec，再尝试复制模式。设备能否实际硬解取决于芯片、系统和视频编码。
 - “设置 → 音视频设置 → 视频同步”可选自动模式，加速时跟随音频。已手动指定同步方式的用户会保留原选择。播放器的“播放信息”顶部显示实际解码状态和可用的丢帧统计。
 
@@ -42,7 +43,7 @@ flutter pub get
 flutter test test/utils
 $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $revision = git rev-parse --short=9 HEAD
-flutter build apk --release --no-tree-shake-icons --dart-define=pili.name=2.2.1 --dart-define=pili.code=8 --dart-define=pili.time=$stamp --dart-define=pili.hash=$revision
+flutter build apk --release --no-tree-shake-icons --dart-define=pili.name=2.2.1 --dart-define=pili.code=9 --dart-define=pili.time=$stamp --dart-define=pili.hash=$revision
 ```
 
 发布 APK 默认输出到 `build/app/outputs/flutter-apk/app-release.apk`。

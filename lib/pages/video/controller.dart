@@ -49,6 +49,7 @@ import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/pages/video/widgets/header_control.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
@@ -702,7 +703,7 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    videoUrl = VideoUtils.playbackUrl(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
@@ -711,7 +712,7 @@ class VideoDetailController extends GetxController
         orElse: () => data.dash!.audio!.first,
       );
       _audioStream = firstAudio;
-      audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+      audioUrl = VideoUtils.playbackUrl(firstAudio.playUrls, isAudio: true);
     }
 
     playerInit();
@@ -733,6 +734,7 @@ class VideoDetailController extends GetxController
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
+    bool softwareDecode = false,
   }) async {
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
@@ -748,14 +750,13 @@ class VideoDetailController extends GetxController
           : NetworkSource(
               videoSource: videoUrl!,
               audioSource: audioUrl,
-              backupVideo: data.hasDash
+              videoUrls: data.hasDash
                   ? firstVideo.playUrls
-                        .where((url) => url != videoUrl)
-                        .firstOrNull
-                  : null,
-              backupAudio: _audioStream?.playUrls
-                  .where((url) => url != audioUrl)
-                  .firstOrNull,
+                  : data.durl?.length == 1
+                  ? data.durl!.single.playUrls
+                  : const [],
+              audioUrls: _audioStream?.playUrls ?? const [],
+              softwareDecode: softwareDecode,
             ),
       seekTo: seek,
       duration: data.timeLength == null
@@ -832,10 +833,112 @@ class VideoDetailController extends GetxController
     return result;
   }
 
+  /// A retry requests fresh signed URLs. It must not override a new episode,
+  /// a manual quality change, or the user's saved codec settings.
+  Future<void> retryPlayback({bool compatible = false}) async {
+    final player = plPlayerController;
+    if (isClosed || isFileSource || isQuerying || !player.dataStatus.error) {
+      return;
+    }
+    final source = player.dataSource;
+    final requested = cid.value;
+    final current = player.videoPlayerController;
+    final pos = current?.state.position ?? Duration.zero;
+    final resume = pos > Duration.zero
+        ? pos
+        : current?.current.lastOrNull?.start;
+    bool active() =>
+        !isClosed &&
+        !isQuerying &&
+        requested == cid.value &&
+        player.cid == requested &&
+        identical(source, player.dataSource);
+    if (!active()) return;
+    player.dataStatus.value = DataStatus.loading;
+    try {
+      final result = await _getVideoUrl(
+        compatible
+            ? VideoQuality.high720.code
+            : currentVideoQa.value?.code ?? VideoQuality.high1080.code,
+      ).timeout(const Duration(seconds: 10));
+      if (!active()) return;
+      final fresh = result.dataOrNull;
+      if (fresh == null || (!fresh.hasDash && !fresh.hasDurl)) {
+        SmartDialog.showToast('暂时没有可用的播放地址');
+        return;
+      }
+      if (fresh.hasDash) {
+        fresh.syncFormats();
+        final video = compatible
+            ? fresh.selectCompatibleVideo()
+            : fresh.selectVideo(
+                currentVideoQa.value?.code ?? VideoQuality.high1080.code,
+                [currentDecodeFormats, ...preferCodecs],
+              );
+        final audio = fresh.dash!.audio;
+        _audioStream = audio == null || audio.isEmpty
+            ? null
+            : VideoUtils.findTargetAudio(
+                audio,
+                compatible
+                    ? AudioQuality.k132.code
+                    : currentAudioQa?.code ?? player.cacheAudioQa,
+              );
+        firstVideo = video;
+        currentDecodeFormats = video.format ?? VideoDecodeFormatType.AVC;
+        currentVideoQa.value = video.quality;
+        videoUrl = video.playUrls.first;
+        audioUrl = _audioStream?.playUrls.first ?? '';
+        currentAudioQa = _audioStream == null
+            ? null
+            : AudioQuality.fromCode(_audioStream!.id);
+      } else {
+        final parts = fresh.durl!;
+        videoUrl = parts.length == 1
+            ? parts.single.playUrls.first
+            : 'edl://!no_chapters;${parts.map((part) {
+                final url = part.playUrls.first;
+                final length = part.length;
+                return '%${utf8.encode(url).length}%$url${length == null ? '' : ',length=${length / 1000}'};';
+              }).join()}';
+        _audioStream = null;
+        currentAudioQa = null;
+        audioUrl = '';
+        currentDecodeFormats = VideoDecodeFormatType.AVC;
+        currentVideoQa.value = VideoQuality.fromFormat(
+          fresh.quality ?? 16,
+          fresh.supportFormats,
+        );
+        firstVideo = VideoItem(
+          id: currentVideoQa.value!.code,
+          baseUrl: videoUrl,
+          quality: currentVideoQa.value!,
+        );
+      }
+      data = fresh;
+      volume = data.volume;
+      _setVideoHeight();
+      defaultST = resume ?? Duration.zero;
+      await playerInit(autoplay: true, softwareDecode: compatible);
+    } catch (_) {
+      if (active()) SmartDialog.showToast('重新获取播放地址失败，请检查网络');
+    } finally {
+      if (active() && player.dataStatus.loading) {
+        player.dataStatus.value = DataStatus.error;
+      }
+    }
+  }
+
   Future<void> _supplementVideoQualities() async {
     final quality = data.missingVideoQualityBelowHighest;
     if (quality == -1) return;
-    final result = await _getVideoUrl(quality);
+    // Missing menu entries should not block an already playable stream.
+    final target = data;
+    final result = await _getVideoUrl(quality).timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => const Error('补充画质获取超时'),
+    );
+    if (isClosed || !identical(target, data) || _queuedQuery != null) return;
     if (result case Success(:final response)) {
       data.dash!.video!.merge(response.dash?.video);
     }
@@ -953,14 +1056,14 @@ class VideoDetailController extends GetxController
             // TODO: refa
             final sb = StringBuffer('edl://!no_chapters;');
             for (var i in durl) {
-              final video = VideoUtils.getCdnUrl(i.playUrls);
+              final video = VideoUtils.playbackUrl(i.playUrls);
               sb.write('%${utf8.encode(video).length}%$video');
               if (i.length != null) sb.write(',length=${i.length! / 1000}');
               sb.write(';');
             }
             videoUrl = sb.toString();
           } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
+            videoUrl = VideoUtils.playbackUrl(durl.single.playUrls);
           }
 
           audioUrl = '';
@@ -999,7 +1102,7 @@ class VideoDetailController extends GetxController
       currentVideoQa.value = firstVideo.quality;
       currentDecodeFormats = firstVideo.format ?? VideoDecodeFormatType.AVC;
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      videoUrl = VideoUtils.playbackUrl(firstVideo.playUrls);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1009,7 +1112,7 @@ class VideoDetailController extends GetxController
           plPlayerController.cacheAudioQa,
         );
         _audioStream = firstAudio;
-        audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+        audioUrl = VideoUtils.playbackUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
         audioUrl = '';

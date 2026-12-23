@@ -9,7 +9,47 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
 abstract final class VideoUtils {
-  static CDNService cdnService = Pref.defaultCDNService;
+  static CDNService _cdn = Pref.defaultCDNService;
+  static CDNService get cdnService => _cdn;
+  static set cdnService(CDNService value) {
+    _cdn = value;
+    _failedHosts.clear();
+  }
+
+  // Video playback only. Never persist a failed host, URL or signature.
+  static final _failedHosts = <String, DateTime>{};
+  static void recordFailedHost(String url) {
+    final host = Uri.tryParse(url)?.host;
+    if (host == null || host.isEmpty || !host.endsWith('.bilivideo.com')) {
+      return;
+    }
+    _failedHosts[host] = DateTime.now().add(const Duration(minutes: 3));
+  }
+
+  static String playbackUrl(Iterable<String> urls, {bool isAudio = false}) {
+    final candidates = urls.toSet();
+    final cdn = isAudio && disableAudioCDN ? CDNService.backupUrl : cdnService;
+    final preferred = cdn.host == null
+        ? null
+        : candidates
+              .where((url) => Uri.tryParse(url)?.host == cdn.host)
+              .firstOrNull;
+    var selected = preferred ?? getCdnUrl(candidates, isAudio: isAudio);
+    // “备用URL” may otherwise synthesize an Ali host when no mirror matches.
+    if (cdn == CDNService.backupUrl && !candidates.contains(selected)) {
+      selected = candidates.first;
+    }
+    final now = DateTime.now();
+    _failedHosts.removeWhere((_, until) => !now.isBefore(until));
+    if (!_failedHosts.containsKey(Uri.tryParse(selected)?.host)) {
+      return selected;
+    }
+    return candidates.firstWhere(
+      (url) => !_failedHosts.containsKey(Uri.tryParse(url)?.host),
+      orElse: () => selected,
+    );
+  }
+
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
 

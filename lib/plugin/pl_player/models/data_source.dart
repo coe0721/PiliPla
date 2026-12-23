@@ -18,6 +18,10 @@ sealed class DataSource {
         : null;
     final video = retry?.backupVideo ?? videoSource;
     final audio = retry?.backupAudio ?? audioSource;
+    return combine(video, audio, audioOnly);
+  }
+
+  static String combine(String video, String? audio, bool audioOnly) {
     if (audio == null || audio.isEmpty) return video;
     if (audioOnly) return audio;
     return 'edl://!no_chapters;%${utf8.encode(video).length}%$video;'
@@ -28,12 +32,18 @@ sealed class DataSource {
 class NetworkSource extends DataSource {
   final String? backupVideo;
   final String? backupAudio;
+  final Iterable<String> videoUrls;
+  final Iterable<String> audioUrls;
+  final bool softwareDecode;
 
   NetworkSource({
     required super.videoSource,
     required super.audioSource,
     this.backupVideo,
     this.backupAudio,
+    this.videoUrls = const [],
+    this.audioUrls = const [],
+    this.softwareDecode = false,
   });
 }
 
