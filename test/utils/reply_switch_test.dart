@@ -1,0 +1,116 @@
+import 'dart:async';
+
+import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
+import 'package:PiliPlus/pages/common/reply_controller.dart';
+import 'package:fixnum/fixnum.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+
+class _Replies extends ReplyController<MainListReply> {
+  _Replies() {
+    sortByLikes = true.obs;
+    sortType = ReplySortType.hot.obs;
+    mode = Mode.MAIN_LIST_HOT;
+  }
+  @override
+  int get sourceId => 1;
+  @override
+  Future<void> saveSort(ReplySortType? target) async {}
+  final requests = <Completer<LoadingState<MainListReply>>>[];
+  @override
+  Future<LoadingState<MainListReply>> customGetData() {
+    final c = Completer<LoadingState<MainListReply>>();
+    requests.add(c);
+    return c.future;
+  }
+
+  @override
+  List<ReplyInfo> getDataList(MainListReply response) => response.replies;
+  void answer(int index, List<int> likes, {bool end = false}) {
+    requests[index].complete(
+      Success(
+        MainListReply(
+          cursor: CursorReply(next: Int64(index + 1), isEnd: end),
+          replies: likes.map((n) => ReplyInfo(id: Int64(n), like: Int64(n))),
+        ),
+      ),
+    );
+  }
+
+  List<int> get likes =>
+      loadingState.value.data!.map((i) => i.like.toInt()).toList();
+}
+
+void main() {
+  for (final sort in [ReplySortType.hot, ReplySortType.time]) {
+    test('点赞→$sort→点赞，只接受最后一次选择', () async {
+      final c = _Replies();
+      final old = c.queryData();
+      final other = c.selectServerSort(sort);
+      final latest = c.selectLikeSort();
+      expect(c.requests, hasLength(3));
+      expect(c.mode, Mode.MAIN_LIST_HOT);
+      c.answer(1, [99], end: true);
+      await other;
+      expect(c.isLoading, isTrue);
+      c.answer(2, [2, 8], end: true);
+      await latest;
+      c.answer(0, [15], end: true);
+      await old;
+      expect(c.likes, [8, 2]);
+      expect(c.cursorNext, Int64(3));
+      expect(c.isLoading, isFalse);
+    });
+  }
+
+  test('前三页去重合并，后到的高赞留在新批次', () async {
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, [3, 5]);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(1, [5, 9]);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(2, [7]);
+    await first;
+    final more = c.queryData(false);
+    c.answer(3, [1, 99, 5], end: true);
+    await more;
+    expect(c.likes, [9, 7, 5, 3, 99, 1]);
+  });
+
+  test('置顶标记缺失仍保留置顶，追加批次的首条不受保护', () async {
+    final c = _Replies();
+    final first = c.queryData();
+    c.requests.first.complete(
+      Success(
+        MainListReply(
+          upTop: ReplyInfo(id: Int64(1), like: Int64(1)),
+          replies: [ReplyInfo(id: Int64(8), like: Int64(8))],
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    c.answer(1, [6]);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(2, [5]);
+    await first;
+    final more = c.queryData(false);
+    c.answer(3, [4, 99], end: true);
+    await more;
+    expect(c.likes, [1, 8, 6, 5, 99, 4]);
+  });
+
+  test('网络异常后可以切换排序重试', () async {
+    final c = _Replies();
+    final first = c.queryData();
+    c.requests.first.completeError(Exception('offline'));
+    await first;
+    expect(c.isLoading, isFalse);
+    final next = c.selectServerSort(ReplySortType.time);
+    c.answer(1, [1, 8], end: true);
+    await next;
+    expect(c.likes, [1, 8]);
+  });
+}

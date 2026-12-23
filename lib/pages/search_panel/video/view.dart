@@ -8,8 +8,6 @@ import 'package:PiliPlus/pages/search_panel/video/controller.dart';
 import 'package:PiliPlus/pages/search_panel/view.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/search_quality_filter.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -92,10 +90,9 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
             ),
             const VerticalDivider(indent: 7, endIndent: 8),
             Obx(() {
-              final enabled =
-                  controller.filterMode.value != SearchFilterMode.off;
+              final enabled = SearchQualityFilter.enabled;
               return Tooltip(
-                message: enabled ? '关闭本页搜索过滤' : '开启本页搜索过滤',
+                message: enabled ? '关闭搜索过滤' : '开启搜索过滤',
                 child: SearchText(
                   text: enabled ? '过滤开' : '过滤关',
                   fontSize: 12,
@@ -135,39 +132,27 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
 
   @override
   Widget buildList(List<SearchVideoItemModel> list) {
-    final displayList = controller.visibleItems(list);
-    if (displayList.isEmpty) {
-      if (!controller.isEnd) {
-        SchedulerBinding.instance.addPostFrameCallback((_) {
-          controller.onLoadMore();
-        });
-      }
-      return SliverToBoxAdapter(
-        child: SizedBox(
-          height: 160,
-          child: Center(
-            child: Text(
-              controller.isEnd ? '结果均已被过滤' : '正在跳过低相关结果…',
-              style: TextStyle(color: colorScheme.outline),
-            ),
-          ),
-        ),
-      );
-    }
+    final mode = SearchQualityFilter.effectiveMode;
+    final opacity = SearchQualityFilter.dimOpacity;
+    final limits = (
+      SearchQualityFilter.minPlay,
+      SearchQualityFilter.minLikePermille,
+    );
     return SliverGrid.builder(
       gridDelegate: gridDelegate,
       itemBuilder: (context, index) {
-        if (index == displayList.length - 1) {
+        if (index == list.length - 1) {
           controller.onLoadMore();
         }
-        final item = displayList[index];
-        final mode = controller.filterMode.value;
-        final assessment = controller.assessment(item);
-        final shouldDim = assessment.shouldDim(mode);
+        final item = list[index];
+        final assessment = mode == SearchFilterMode.off
+            ? null
+            : controller.assessment(item, limits);
+        final shouldDim = assessment != null && assessment.shouldDim(mode);
         return Stack(
           children: [
             Opacity(
-              opacity: shouldDim ? SearchQualityFilter.dimOpacity : 1,
+              opacity: shouldDim ? opacity : 1,
               child: VideoCardH(
                 videoItem: item,
                 onRemove: () => controller.loadingState
@@ -182,20 +167,17 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
                 child: Tooltip(
                   message: assessment.reasonText,
                   triggerMode: TooltipTriggerMode.tap,
-                  child: GestureDetector(
-                    onTap: () => SmartDialog.showToast(assessment.reasonText),
-                    child: Container(
-                      padding: const .symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: colorScheme.errorContainer,
-                        borderRadius: const .all(.circular(5)),
-                      ),
-                      child: Text(
-                        '已淡化',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: colorScheme.onErrorContainer,
-                        ),
+                  child: Container(
+                    padding: const .symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer,
+                      borderRadius: const .all(.circular(5)),
+                    ),
+                    child: Text(
+                      '已淡化',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: colorScheme.onErrorContainer,
                       ),
                     ),
                   ),
@@ -204,7 +186,7 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
           ],
         );
       },
-      itemCount: displayList.length,
+      itemCount: list.length,
     );
   }
 

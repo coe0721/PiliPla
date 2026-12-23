@@ -1,7 +1,8 @@
 import 'dart:math';
 
 import 'package:PiliPlus/http/loading_state.dart';
-import 'package:PiliPlus/models/common/search/search_filter_mode.dart';
+import 'package:PiliPlus/models/common/search/search_filter_mode.dart'
+    show SearchQualityAssessment;
 import 'package:PiliPlus/models/common/search/video_search_type.dart';
 import 'package:PiliPlus/models/search/result.dart';
 import 'package:PiliPlus/pages/search/widgets/search_text.dart';
@@ -67,33 +68,30 @@ class SearchVideoController
     required super.tag,
   });
 
-  final Rx<SearchFilterMode> filterMode = SearchQualityFilter.effectiveMode.obs;
   final Map<SearchVideoItemModel, SearchQualityAssessment> _assessmentCache =
       {};
 
-  SearchQualityAssessment assessment(SearchVideoItemModel item) =>
-      _assessmentCache.putIfAbsent(
-        item,
-        () => SearchQualityFilter.evaluate(item, keyword),
-      );
+  (String, int, int)? _cacheKey;
 
-  List<SearchVideoItemModel> visibleItems(List<SearchVideoItemModel> items) {
-    final mode = filterMode.value;
-    if (mode != SearchFilterMode.hide) return items;
-    return items
-        .where((item) => !assessment(item).shouldHide(mode))
-        .toList(growable: false);
+  SearchQualityAssessment assessment(
+    SearchVideoItemModel item,
+    (int, int) limits,
+  ) {
+    final key = (keyword, limits.$1, limits.$2);
+    if (key != _cacheKey) {
+      _assessmentCache.clear();
+      _cacheKey = key;
+    }
+    return _assessmentCache.putIfAbsent(
+      item,
+      () => SearchQualityFilter.evaluate(item, keyword),
+    );
   }
 
-  int hiddenCount(List<SearchVideoItemModel> items) =>
-      items.length - visibleItems(items).length;
-
   void toggleQualityFilter() {
-    final enable = filterMode.value == SearchFilterMode.off;
+    final enable = !SearchQualityFilter.enabled;
     SearchQualityFilter.enabled = enable;
     GStorage.setting.put(SettingBoxKey.searchFilterEnabled, enable);
-    filterMode.value = enable ? SearchFilterMode.dim : SearchFilterMode.off;
-    loadingState.refresh();
   }
 
   @override

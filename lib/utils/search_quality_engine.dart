@@ -27,27 +27,29 @@ abstract final class SearchQualityEngine {
       );
     }
 
-    final titleMatch = _match(title, query, allowFuzzy: true);
-    final tagMatch = _match(tags, query, allowFuzzy: true);
-    final descMatch = _match(description, query, allowFuzzy: false);
-    final matches = [titleMatch, tagMatch, descMatch];
-    final hasDirectMatch = matches.any(
-      (match) =>
-          match != _MatchStrength.none && match != _MatchStrength.partial,
-    );
-    final hasPartialMatch = matches.any(
-      (match) => match == _MatchStrength.partial,
-    );
-    final coveredByFragments = _coveredByFieldFragments(
-      query,
-      [title, tags, description],
-    );
+    final fields = [title, tags, description]
+        .whereType<String>()
+        .map(_normalize)
+        .where((field) => field.isNotEmpty)
+        .toList(growable: false);
+    final hasDirectMatch = fields.any((field) => _matches(field, query));
+    final covered = hasDirectMatch || _coveredByFieldFragments(query, fields);
+    // 四字短查询可能只有主题出现在标签中，例如“原神剧情”。
+    // 长查询缺失角色名时不能仅凭首尾两段放行。
+    final partial =
+        !covered &&
+        query.length >= 4 &&
+        fields.any((field) => _hasQueryFragment(field, query));
+    final keepPartial =
+        partial &&
+        query.length == 4 &&
+        fields.any((field) => field.contains(query.substring(0, 2)));
 
     // 相关性的判断只分三档，不再叠加来源权重：任一字段直接命中，或者
     // 标题、标签、简介中的若干片段合起来覆盖完整查询词，都正常显示。
-    final relevance = hasDirectMatch || coveredByFragments
+    final relevance = covered
         ? SearchRelevance.related
-        : hasPartialMatch
+        : keepPartial || fields.isEmpty
         ? SearchRelevance.uncertain
         : SearchRelevance.unrelated;
     final score = switch (relevance) {
@@ -57,13 +59,8 @@ abstract final class SearchQualityEngine {
     };
 
     final reasons = <String>[];
-    switch (relevance) {
-      case SearchRelevance.related:
-        break;
-      case SearchRelevance.uncertain:
-        reasons.add('有部分关联证据，已保守保留');
-      case SearchRelevance.unrelated:
-        reasons.add('标题、标签和简介未找到直接文字证据');
+    if (relevance == SearchRelevance.unrelated) {
+      reasons.add(partial ? '标题、标签和简介只匹配了部分搜索词' : '标题、标签和简介均未匹配搜索词');
     }
 
     var lowQuality = false;
@@ -100,36 +97,27 @@ abstract final class SearchQualityEngine {
         .replaceAll(_separator, '');
   }
 
-  static _MatchStrength _match(
-    String? text,
-    String query, {
-    required bool allowFuzzy,
-  }) {
-    if (text == null || text.isEmpty) return _MatchStrength.none;
-    final normalized = _normalize(text);
-    if (normalized.contains(query)) return _MatchStrength.exact;
+  static bool _matches(
+    String normalized,
+    String query,
+  ) {
+    if (normalized.contains(query)) return true;
 
     // 四字及以上允许在较短范围内顺序出现，例如“原神…深渊”。
     // 这是线性扫描，不需要额外请求，也不会等待 AI。
     if (query.length >= 4 && _orderedNear(normalized, query)) {
-      return _MatchStrength.ordered;
+      return true;
     }
 
-    // 标题、标签和 UP 名允许一次输入错误。三字词只容许中间字写错，
+    // 标题、标签和简介允许一次输入错误。三字词只容许中间字写错，
     // 避免两字词或任意两个相同字造成大范围误判。
-    if (allowFuzzy &&
-        query.length >= 3 &&
+    if (query.length >= 3 &&
         query.length <= 12 &&
         _containsWithinOneEdit(normalized, query)) {
-      return _MatchStrength.fuzzy;
+      return true;
     }
 
-    // 只命中长查询中的一小段时仅作为弱证据；是否完整覆盖
-    // 查询词由 _coveredByFieldFragments 统一判断。
-    if (query.length >= 4 && _hasQueryFragment(normalized, query)) {
-      return _MatchStrength.partial;
-    }
-    return _MatchStrength.none;
+    return false;
   }
 
   static bool _hasQueryFragment(String text, String query) {
@@ -148,14 +136,9 @@ abstract final class SearchQualityEngine {
   /// “剧情”共同覆盖。查询通常很短；限制为 24 字可避免极端输入拖慢列表。
   static bool _coveredByFieldFragments(
     String query,
-    List<String?> rawFields,
+    List<String> fields,
   ) {
     if (query.length < 4 || query.length > 24) return false;
-    final fields = rawFields
-        .whereType<String>()
-        .map(_normalize)
-        .where((field) => field.isNotEmpty)
-        .toList(growable: false);
     if (fields.isEmpty) return false;
 
     final reachable = List.generate(
@@ -282,5 +265,3 @@ abstract final class SearchQualityEngine {
     return true;
   }
 }
-
-enum _MatchStrength { none, partial, fuzzy, ordered, exact }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:math' show min;
 import 'dart:ui';
 
@@ -647,43 +648,18 @@ class VideoDetailController extends GetxController
   }
 
   VideoItem findVideoByQa(int qa, {bool setCodecs = false}) {
-    /// 根据currentVideoQa和currentDecodeFormats 重新设置videoUrl
-    final videoList = data.dash!.video!.where((i) => i.id == qa).toList();
-
-    final currentCodes = currentDecodeFormats.codes;
-    VideoItem? bestVideo;
-    int bestIndex = preferCodecs.length;
-    for (final video in videoList) {
-      final c = video.codecs!;
-      if (currentCodes.any(c.startsWith)) {
-        return video;
-      }
-      for (int i = 0; i < bestIndex; i++) {
-        if (preferCodecs[i].codes.any(c.startsWith)) {
-          bestIndex = i;
-          bestVideo = video;
-          break;
-        }
-      }
-    }
-
+    final video = data.selectVideo(qa, [currentDecodeFormats, ...preferCodecs]);
     if (setCodecs) {
-      if (bestIndex < preferCodecs.length) {
-        currentDecodeFormats = preferCodecs[bestIndex];
-      } else {
-        currentDecodeFormats = VideoDecodeFormatType.fromString(
-          videoList.first.codecs!,
-        );
-      }
+      currentDecodeFormats = video.format ?? currentDecodeFormats;
+      currentVideoQa.value = video.quality;
     }
-
-    return bestVideo ?? videoList.first;
+    return video;
   }
 
   /// 更新画质、音质
   void updatePlayer() {
     final currentVideoQa = this.currentVideoQa.value;
-    if (currentVideoQa == null) return;
+    if (currentVideoQa == null || !data.hasDash) return;
     _autoPlay.value = true;
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
@@ -699,6 +675,7 @@ class VideoDetailController extends GetxController
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
+      _audioStream = firstAudio;
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
@@ -736,6 +713,14 @@ class VideoDetailController extends GetxController
           : NetworkSource(
               videoSource: videoUrl!,
               audioSource: audioUrl,
+              backupVideo: data.hasDash
+                  ? firstVideo.playUrls
+                        .where((url) => url != videoUrl)
+                        .firstOrNull
+                  : null,
+              backupAudio: _audioStream?.playUrls
+                  .where((url) => url != audioUrl)
+                  .firstOrNull,
             ),
       seekTo: seek,
       duration: data.timeLength == null
@@ -780,6 +765,8 @@ class VideoDetailController extends GetxController
   }
 
   bool isQuerying = false;
+  (int, String?)? _activeSource;
+  (bool, bool)? _queuedQuery;
 
   final languages = Rxn<List<LanguageItem>>();
   final currLang = Rxn<String>();
@@ -816,6 +803,7 @@ class VideoDetailController extends GetxController
     }
   }
 
+  AudioItem? _audioStream;
   Volume? volume;
 
   // 视频链接
@@ -828,13 +816,24 @@ class VideoDetailController extends GetxController
       return _initPlayerIfNeeded(autoFullScreenFlag);
     }
     if (isQuerying) {
+      if (fromReset || _activeSource != (cid.value, currLang.value)) {
+        _queuedQuery = (fromReset, autoFullScreenFlag);
+      }
       return;
     }
     isQuerying = true;
     try {
-      await _queryVideoUrl(fromReset, autoFullScreenFlag);
+      do {
+        _queuedQuery = null;
+        _activeSource = (cid.value, currLang.value);
+        await _queryVideoUrl(fromReset, autoFullScreenFlag);
+        if (_queuedQuery case final next?) {
+          (fromReset, autoFullScreenFlag) = next;
+        }
+      } while (!isClosed && _queuedQuery != null);
     } finally {
       isQuerying = false;
+      _activeSource = null;
     }
   }
 
@@ -843,8 +842,8 @@ class VideoDetailController extends GetxController
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
+    final isWiFi = await ConnectivityUtils.isWiFi;
     if (plPlayerController.cacheVideoQa == null) {
-      final isWiFi = await ConnectivityUtils.isWiFi;
       plPlayerController
         ..cacheVideoQa = isWiFi
             ? Pref.defaultVideoQa
@@ -852,14 +851,32 @@ class VideoDetailController extends GetxController
         ..cacheAudioQa = isWiFi
             ? Pref.defaultAudioQa
             : Pref.defaultAudioQaCellular;
-      preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
+    preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
 
-    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (isClosed || _queuedQuery != null) return;
+    final requestedCid = cid.value;
+    var result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (isClosed || _queuedQuery != null || cid.value != requestedCid) return;
+    if (result case Success(:final response)
+        when !response.hasDash && !response.hasDurl) {
+      result = await _getVideoUrl(VideoQuality.high1080.code);
+      if (isClosed || _queuedQuery != null || cid.value != requestedCid) return;
+    }
 
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      if (data.hasDash) {
+        await _supplementVideoQualities();
+        if (isClosed || _queuedQuery != null || cid.value != requestedCid) {
+          return;
+        }
+        data.syncFormats();
+      } else {
+        data.dash = null;
+      }
+      currentAudioQa = null;
+      _audioStream = null;
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -889,14 +906,16 @@ class VideoDetailController extends GetxController
         );
       }
       if (data.dash == null) {
-        if (data.durl case final durl?) {
+        if (data.durl case final durl? when data.hasDurl) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {
             // TODO: refa
             final sb = StringBuffer('edl://!no_chapters;');
             for (var i in durl) {
               final video = VideoUtils.getCdnUrl(i.playUrls);
-              sb.write('%${video.length}%$video,length=${i.length! / 1000};');
+              sb.write('%${utf8.encode(video).length}%$video');
+              if (i.length != null) sb.write(',length=${i.length! / 1000}');
+              sb.write(';');
             }
             videoUrl = sb.toString();
           } else {
@@ -906,9 +925,12 @@ class VideoDetailController extends GetxController
           audioUrl = '';
 
           // 实际为FLV/MP4格式，但已被淘汰，这里仅做兜底处理
-          final videoQuality = VideoQuality.fromCode(data.quality!);
+          final videoQuality = VideoQuality.values.firstWhere(
+            (q) => q.code == data.quality,
+            orElse: () => VideoQuality.fluent360,
+          );
           firstVideo = VideoItem(
-            id: data.quality!,
+            id: videoQuality.code,
             baseUrl: videoUrl,
             codecs: 'avc1',
             quality: videoQuality,
@@ -929,35 +951,12 @@ class VideoDetailController extends GetxController
         }
       }
 
-      // if (kDebugMode) debugPrint("allVideosList:${allVideosList}");
-      final cacheVideoQa = plPlayerController.cacheVideoQa!;
-      final targetVideoQa = data.findAvailableVideoQuality(cacheVideoQa);
-      currentVideoQa.value = VideoQuality.fromCode(targetVideoQa);
-
-      /// 优先顺序 设置中指定解码格式 -> 当前可选的首个解码格式
-      final supportFormats = data.supportFormats!;
-
-      // 根据画质选编码格式
-      currentDecodeFormats = VideoUtils.selectCodec(
-        supportFormats
-            .firstWhere(
-              (e) => e.quality == targetVideoQa,
-              orElse: () => supportFormats.first,
-            )
-            .codecs!,
+      firstVideo = data.selectVideo(
+        plPlayerController.cacheVideoQa!,
         preferCodecs,
       );
-
-      /// 取出符合当前画质的videoList
-      final videosList = data.dash!.video!
-          .where((e) => e.quality.code == targetVideoQa)
-          .toList();
-
-      /// 取出符合当前解码格式的videoItem
-      firstVideo = videosList.firstWhere(
-        (e) => currentDecodeFormats.codes.any(e.codecs!.startsWith),
-        orElse: () => videosList.first,
-      );
+      currentVideoQa.value = firstVideo.quality;
+      currentDecodeFormats = firstVideo.format ?? VideoDecodeFormatType.AVC;
       _setVideoHeight();
 
       videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
@@ -979,6 +978,7 @@ class VideoDetailController extends GetxController
           (e) => e.id == closestNumber,
           orElse: () => audioList.first,
         );
+        _audioStream = firstAudio;
         audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {

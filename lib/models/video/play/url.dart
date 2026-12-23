@@ -1,6 +1,7 @@
 import 'dart:math' show max, min;
 
 import 'package:PiliPlus/models/common/video/audio_quality.dart';
+import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
@@ -58,13 +59,52 @@ class PlayUrlModel {
   Language? language;
   List<SegmentItemModel>? clipInfoList;
 
+  bool get hasDash => dash?.video?.isNotEmpty == true;
+  bool get hasDurl =>
+      durl?.isNotEmpty == true &&
+      durl!.every((part) => part.playUrls.isNotEmpty);
+
   int findAvailableVideoQuality(int preferredQuality) {
-    final curHighestVideoQa = dash!.video!.first.quality.code;
-    if (acceptQuality case final qualitys?
-        when preferredQuality <= curHighestVideoQa) {
-      return qualitys.findClosestTarget((e) => e <= preferredQuality, max);
-    } else {
-      return curHighestVideoQa;
+    final ids = dash!.video!.availableVideoQualities;
+    final lower = ids.where((id) => id <= preferredQuality);
+    return lower.isEmpty ? ids.reduce(min) : lower.reduce(max);
+  }
+
+  VideoItem selectVideo(int quality, List<VideoDecodeFormatType> preference) {
+    final id = findAvailableVideoQuality(quality);
+    final videos = dash!.video!.where((item) => item.id == id);
+    for (final type in preference) {
+      for (final video in videos) {
+        if (video.format == type) return video;
+      }
+    }
+    return videos.firstWhere(
+      (item) => item.format != null,
+      orElse: () => videos.first,
+    );
+  }
+
+  // 补上只有流、没有菜单描述的画质。编码菜单只展示可播放的编码。
+  void syncFormats() {
+    final formats = supportFormats ??= [];
+    for (final id in dash!.video!.availableVideoQualities) {
+      final quality = VideoQuality.fromCode(id);
+      formats.firstWhere(
+          (item) => item.quality == id,
+          orElse: () {
+            final extra = FormatItem(quality: id);
+            formats.add(extra);
+            return extra;
+          },
+        )
+        ..newDesc ??= quality.desc
+        ..displayDesc ??= quality.shortDesc
+        ..codecs = dash!.video!
+            .where((v) => v.id == id)
+            .map((v) => v.format?.codes.first)
+            .whereType<String>()
+            .toSet()
+            .toList();
     }
   }
 
@@ -200,18 +240,24 @@ class Dash {
 
   Dash.fromJson(Map<String, dynamic> json) {
     duration = json['duration'];
-    minBufferTime = json['minBufferTime'];
+    minBufferTime = (json['minBufferTime'] as num?)?.toDouble();
     video = (json['video'] as List?)
-        ?.map<VideoItem>((e) => VideoItem.fromJson(e))
+        ?.whereType<Map<String, dynamic>>()
+        .where((e) => VideoQuality.values.any((q) => q.code == e['id']))
+        .map(VideoItem.fromJson)
+        .where((item) => item.playUrls.isNotEmpty)
         .toList();
-    final audio = [
-      if (json['flac']?['audio'] case Map<String, dynamic> flac)
-        AudioItem.fromJson(flac),
-      if (json['dolby']?['audio'] case List list)
-        ...list.map((e) => AudioItem.fromJson(e)),
-      if (json['audio'] case List list)
-        ...list.map((e) => AudioItem.fromJson(e)),
-    ];
+    final audio =
+        <dynamic>[
+              if (json['flac']?['audio'] case Map<String, dynamic> flac) flac,
+              if (json['dolby']?['audio'] case List list) ...list,
+              if (json['audio'] case List list) ...list,
+            ]
+            .whereType<Map<String, dynamic>>()
+            .where((e) => AudioQuality.values.any((q) => q.code == e['id']))
+            .map(AudioItem.fromJson)
+            .where((item) => item.playUrls.isNotEmpty)
+            .toList();
     this.audio = audio.isEmpty ? null : audio;
   }
 }
@@ -243,7 +289,10 @@ class Durl {
       ahead: json['ahead'],
       vhead: json['vhead'],
       url: json['url'],
-      backupUrl: (json['backup_url'] as List?)?.fromCast<String>(),
+      backupUrl: (json['backup_url'] as List?)
+          ?.whereType<String>()
+          .where((url) => url.isNotEmpty)
+          .toList(),
     );
   }
 
@@ -288,7 +337,9 @@ abstract class BaseItem {
     id = json['id'];
     baseUrl = json['baseUrl'] ?? json['base_url'];
     backupUrl = ((json['backupUrl'] ?? json['backup_url']) as List?)
-        ?.fromCast<String>();
+        ?.whereType<String>()
+        .where((url) => url.isNotEmpty)
+        .toList();
     bandWidth = json['bandWidth'] ?? json['bandwidth'];
     mimeType = json['mime_type'];
     codecs = json['codecs'];
@@ -309,6 +360,19 @@ abstract class BaseItem {
 
 class VideoItem extends BaseItem {
   late VideoQuality quality;
+
+  VideoDecodeFormatType? get format {
+    final codec = codecs?.toLowerCase() ?? '';
+    for (final type in VideoDecodeFormatType.values) {
+      if (type.codes.any(codec.startsWith)) return type;
+    }
+    return switch (codecid) {
+      7 => .AVC,
+      12 => .HEVC,
+      13 => .AV1,
+      _ => null,
+    };
+  }
 
   VideoItem({
     required super.id,

@@ -31,7 +31,7 @@ class SearchQualityAssessment {
   final int score;
   final bool lowQuality;
 
-  bool get hasIssue => relevance != SearchRelevance.related || lowQuality;
+  bool get hasIssue => relevance == SearchRelevance.unrelated || lowQuality;
 
   bool shouldHide(SearchFilterMode mode) {
     // 搜索判断只能提供辅助证据，不能可靠确认视频内容无关。

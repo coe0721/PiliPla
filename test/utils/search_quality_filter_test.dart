@@ -1,8 +1,27 @@
 import 'package:PiliPlus/models/common/search/search_filter_mode.dart';
+import 'package:PiliPlus/models/search/result.dart';
 import 'package:PiliPlus/utils/search_quality_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('列表标签、备用简介和缺失的统计字段按实际值解析', () {
+    final item = SearchVideoItemModel.fromJson({
+      'title': '<em>剧情</em>解析',
+      'tags': [
+        {'tag_name': '原神'},
+        '手书',
+      ],
+      'duration': 73,
+      'desc': '薇斯纳',
+      'play': '—',
+    });
+    expect(item.tag, '原神,手书');
+    expect(item.desc, '薇斯纳');
+    expect(item.stat.view, isNull);
+    expect(item.stat.like, isNull);
+    expect(item.duration, 73);
+  });
+
   SearchQualityAssessment assess({
     String keyword = '原神',
     required String title,
@@ -145,7 +164,7 @@ void main() {
 
     expect(result.relevance, SearchRelevance.uncertain);
     expect(result.shouldHide(SearchFilterMode.hide), isFalse);
-    expect(result.shouldDim(SearchFilterMode.dim), isTrue);
+    expect(result.shouldDim(SearchFilterMode.dim), isFalse);
   });
 
   test('三处均无搜索证据时只淡化而不隐藏', () {
@@ -215,7 +234,7 @@ void main() {
       tags: '原神,角色,主线',
     );
 
-    expect(result.relevance, SearchRelevance.uncertain);
+    expect(result.relevance, SearchRelevance.unrelated);
     expect(result.shouldDim(SearchFilterMode.dim), isTrue);
   });
 
@@ -229,5 +248,32 @@ void main() {
 
     expect(result.relevance, SearchRelevance.related);
     expect(result.shouldDim(SearchFilterMode.dim), isFalse);
+  });
+
+  test('分散三处和简介错字都支持，缺失信息不会当成低质量', () {
+    final result = assess(
+      keyword: '原神薇丝纳剧情',
+      title: '主线剧情解析',
+      tags: '原神,游戏',
+      description: '薇斯纳',
+    );
+    expect(result.shouldDim(SearchFilterMode.dim), isFalse);
+    expect(
+      assess(
+        keyword: '原神剧情',
+        title: '剧情解析',
+        tags: '其他作品',
+      ).shouldDim(SearchFilterMode.dim),
+      isTrue,
+    );
+    expect(
+      assess(
+        keyword: '原神剧情',
+        title: '原神主线',
+        view: 200,
+      ).shouldDim(SearchFilterMode.dim),
+      isTrue,
+    );
+    expect(assess(title: '').shouldDim(SearchFilterMode.dim), isFalse);
   });
 }

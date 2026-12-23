@@ -185,14 +185,26 @@ class SearchVideoItemModel extends HorizontalVideoModel {
     arcurl = json['arcurl'];
     aid = json['aid'];
     bvid = json['bvid'];
-    titleList = Em.regTitle(json['title']);
+    titleList = Em.regTitle(json['title'] ?? '');
     title = titleList!.map((i) => i.text).join();
-    desc = json['description'];
+    desc = [json['description'], json['desc']].whereType<String>().join(' ');
     cover = (json['pic'] as String?)?.http2https;
     pubdate = json['pubdate'];
     ctime = json['senddate'];
-    tag = json['tag'] as String?;
-    duration = DurationUtils.parseDuration(json['duration']);
+    tag = [
+      for (final value in [json['tag'], json['tags']])
+        if (value is String)
+          value
+        else if (value is List)
+          for (final t in value)
+            if (t is String) t else if (t is Map) t['tag_name'] ?? t['name'],
+    ].whereType<String>().join(',');
+    duration = switch (json['duration']) {
+      num seconds => seconds.toInt(),
+      String value when RegExp(r'^\d+(?::\d+)*$').hasMatch(value) =>
+        DurationUtils.parseDuration(value),
+      _ => 0,
+    };
     owner = SearchOwner.fromJson(json);
     stat = SearchStat.fromJson(json);
     switch (json['type']) {

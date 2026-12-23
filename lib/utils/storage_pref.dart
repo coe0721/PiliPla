@@ -247,6 +247,9 @@ abstract final class Pref {
     if (codecs is List) {
       return codecs.map((i) => VideoDecodeFormatType.values.byName(i)).toList();
     }
+    if (Platform.isAndroid && enableHA) {
+      return const <VideoDecodeFormatType>[.AVC, .HEVC, .AV1];
+    }
     return const <VideoDecodeFormatType>[.AVC, .AV1];
   }
 
@@ -265,6 +268,12 @@ abstract final class Pref {
 
   static String get videoSync =>
       _setting.get(SettingBoxKey.videoSync, defaultValue: 'display-resample');
+
+  static bool get adaptiveSync =>
+      Platform.isAndroid && !_setting.containsKey(SettingBoxKey.videoSync);
+
+  static String playbackSync(double speed) =>
+      adaptiveSync && speed > 1 ? 'audio' : videoSync;
 
   static String get autosync => _setting.get(
     SettingBoxKey.autosync,

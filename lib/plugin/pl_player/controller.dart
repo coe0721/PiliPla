@@ -1,5 +1,5 @@
 import 'dart:async' show StreamSubscription, Timer;
-import 'dart:convert' show ascii, utf8;
+import 'dart:convert' show ascii;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
@@ -48,7 +48,6 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
-import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show HapticFeedback, DeviceOrientation;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -130,6 +129,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       Pref.continuePlayInBackground.obs;
 
   bool _autoPlay = false;
+  bool _wantsPlayback = false;
 
   // 记录历史记录
   int? _aid;
@@ -365,7 +365,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late int? cacheVideoQa = PlatformUtils.isMobile ? null : Pref.defaultVideoQa;
   late int cacheAudioQa = Pref.defaultAudioQa;
   bool enableHeart = true;
-  late final String? hwdec = Pref.enableHA ? Pref.hardwareDecoding : null;
+  String? get hwdec => Pref.enableHA ? Pref.hardwareDecoding : null;
 
   late final progressType = Pref.btmProgressBehavior;
   late final enableQuickDouble = Pref.enableQuickDouble;
@@ -611,6 +611,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       this.width = width;
       this.height = height;
       this.dataSource = dataSource;
+      _retried = false;
       _autoPlay = autoplay;
       // 初始化视频倍速
       // _playbackSpeed.value = speed;
@@ -638,6 +639,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       // 配置Player 音轨、字幕等等
+      _wantsPlayback = autoplay;
       await _createVideoController(dataSource, seekTo, volume);
 
       if (_playerCount == 0) {
@@ -725,7 +727,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
     final opt = {
-      'video-sync': Pref.videoSync,
+      'video-sync': Pref.playbackSync(isLive ? 1 : playbackSpeed),
+      if (Platform.isAndroid) 'framedrop': 'vo',
       if (Platform.isAndroid) 'ao': Pref.audioOutput,
       'volume':
           (PlatformUtils.isMobile ? Pref.playerVolume : volume.value * 100)
@@ -762,7 +765,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
-  late final buffer = Pref.initBuffer(_playbackSpeed.value);
+  bool _retried = false;
   late final liveBuffer = Pref.initLiveBuffer();
 
   // 配置播放器
@@ -798,24 +801,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       else if (isLive)
         ...liveBuffer
       else
-        ...buffer,
+        ...Pref.initBuffer(playbackSpeed),
     };
 
-    String video = dataSource.videoSource;
-    if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
-      if (onlyPlayAudio.value) {
-        video = audio;
-      } else {
-        // dely_open need provide length
-        video =
-            ('edl://'
-            '!no_chapters;'
-            // '!delay_open,media_type=video;'
-            '%${isFileSource ? utf8.encode(video).length : video.length}%$video;'
-            '!new_stream;!no_chapters;'
-            // '!delay_open,media_type=audio;'
-            '%${isFileSource ? utf8.encode(audio).length : audio.length}%$audio');
-      }
+    if (Platform.isAndroid) {
+      player
+        ..setProperty('hwdec', hwdec ?? 'no')
+        ..setProperty(
+          'video-sync',
+          Pref.playbackSync(isLive ? 1 : playbackSpeed),
+        );
+    }
+    final video = dataSource.playbackUri(onlyPlayAudio.value);
+    if (dataSource.audioSource?.isNotEmpty == true) {
       audioFilterExtras(volume, map: extras);
     }
 
@@ -847,7 +845,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (_instance == null) return;
     // 设置倍速
     if (isLive) {
-      await setPlaybackSpeed(1.0);
+      if (_videoPlayerController?.state.rate != 1) {
+        await _videoPlayerController?.setRate(1);
+      }
     } else {
       if (_videoPlayerController?.state.rate != _playbackSpeed.value) {
         await setPlaybackSpeed(_playbackSpeed.value);
@@ -1006,7 +1006,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           if (event.startsWith('tcp: ffurl_read returned ') ||
               event.startsWith("Failed to open https://") ||
               event.startsWith("Can not open external file https://")) {
-            Future.delayed(const Duration(milliseconds: 3000), refreshPlayer);
+            final source = dataSource;
+            Future.delayed(const Duration(milliseconds: 3000), () {
+              if (isLive &&
+                  identical(source, dataSource) &&
+                  identical(player, _videoPlayerController) &&
+                  _playerCount > 0) {
+                refreshPlayer();
+              }
+            });
           }
           return;
         }
@@ -1015,27 +1023,45 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             //tcp: ffurl_read returned 0xdfb9b0bb
             //tcp: ffurl_read returned 0xffffff99
             event.startsWith('tcp: ffurl_read returned ')) {
-          EasyThrottle.throttle(
-            'controllerStream.error.listen',
-            const Duration(milliseconds: 10000),
-            () {
-              Future.delayed(const Duration(milliseconds: 3000), () {
-                // if (kDebugMode) {
-                //   debugPrint("isBuffering.value: ${isBuffering.value}");
-                // }
-                // if (kDebugMode) {
-                //   debugPrint("_buffered.value: ${_buffered.value}");
-                // }
-                if (isBuffering.value && buffered.value == 0) {
-                  SmartDialog.showToast(
-                    '视频链接打开失败，重试中',
-                    displayTime: const Duration(milliseconds: 500),
-                  );
-                  refreshPlayer();
-                }
-              });
-            },
-          );
+          final source = dataSource;
+          if (source is! NetworkSource || _retried || !_wantsPlayback) {
+            return;
+          }
+          final position = player.state.position;
+          _retried = true;
+          Future.delayed(const Duration(milliseconds: 1500), () async {
+            if (!identical(dataSource, source) ||
+                !identical(_videoPlayerController, player) ||
+                _playerCount == 0 ||
+                player.current.isEmpty) {
+              return;
+            }
+            if (!_wantsPlayback ||
+                player.state.position != position ||
+                player.state.completed) {
+              _retried = false;
+              return;
+            }
+            if (!isBuffering.value && buffered.value > position.inSeconds) {
+              _retried = false;
+              return;
+            }
+            final media = player.current.last;
+            SmartDialog.showToast('视频链接打开失败，正在重试');
+            try {
+              await player.open(
+                media.copyWith(
+                  uri: source.playbackUri(onlyPlayAudio.value, backup: true),
+                  start: position > Duration.zero ? position : media.start,
+                ),
+                play: _wantsPlayback,
+              );
+            } catch (_) {
+              if (identical(dataSource, source)) {
+                dataStatus.value = DataStatus.error;
+              }
+            }
+          });
         } else if (event.startsWith('Could not open codec')) {
           SmartDialog.showToast('无法加载解码器, $event，可能会切换至软解');
         } else if (!onlyPlayAudio.value) {
@@ -1046,7 +1072,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             return;
           }
           if (!kDebugMode) {
-            Utils.reportError('$event\n${player.state.playlist}');
+            Utils.reportError(
+              event.replaceAll(RegExp(r'https?://\S+'), '[播放地址]'),
+            );
           }
           // SmartDialog.showToast('视频加载错误, $event');
         }
@@ -1105,14 +1133,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 设置倍速
   Future<void> setPlaybackSpeed(double speed) async {
+    if (!speed.isFinite || speed <= 0) return;
+    final player = _videoPlayerController;
+    if (speed == playbackSpeed && speed == player?.state.rate) return;
     lastPlaybackSpeed = playbackSpeed;
-
-    if (speed == _videoPlayerController?.state.rate) {
-      return;
-    }
-
-    await _videoPlayerController?.setRate(speed);
     _playbackSpeed.value = speed;
+    if (Platform.isAndroid && player != null) {
+      player.setProperty('video-sync', Pref.playbackSync(speed));
+      if (!isLive && !isFileSource) {
+        final buffer = Pref.initBuffer(speed);
+        for (final key in ['cache-secs', 'demuxer-hysteresis-secs']) {
+          player.setProperty(key, buffer[key]!);
+        }
+      }
+    }
+    final change = player?.setRate(speed);
     if (danmakuController != null) {
       try {
         DanmakuOption currentOption = danmakuController!.option;
@@ -1126,18 +1161,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         danmakuController!.updateOption(updatedOption);
       } catch (_) {}
     }
+    await change;
   }
 
   // 还原默认速度
   double playSpeedDefault = Pref.playSpeedDefault;
-  Future<void> setDefaultSpeed() async {
-    await _videoPlayerController?.setRate(playSpeedDefault);
-    _playbackSpeed.value = playSpeedDefault;
-  }
+  Future<void> setDefaultSpeed() => setPlaybackSpeed(playSpeedDefault);
 
   /// 播放视频
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     if (_playerCount == 0) return;
+    _wantsPlayback = true;
     // 播放时自动隐藏控制条
     controls = !hideControls;
     // repeat为true，将从头播放
@@ -1156,6 +1190,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    _wantsPlayback = false;
     await _videoPlayerController?.pause();
     playerStatus.value = PlayerStatus.paused;
 

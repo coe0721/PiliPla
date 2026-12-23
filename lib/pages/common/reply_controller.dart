@@ -54,7 +54,9 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     final cacheSortType = Pref.replySortType;
     sortType = cacheSortType.obs;
     sortByLikes = Pref.replySortByLikes.obs;
-    mode = cacheSortType == .time ? Mode.MAIN_LIST_TIME : Mode.MAIN_LIST_HOT;
+    mode = !sortByLikes.value && cacheSortType == .time
+        ? Mode.MAIN_LIST_TIME
+        : Mode.MAIN_LIST_HOT;
   }
 
   @override
@@ -63,102 +65,118 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     ReplySortUtils.stableSortBatchByLikes(
       dataList,
       likes: (item) => item.like.toInt(),
-      protectedPrefix:
-          hasUpTop && dataList.isNotEmpty && dataList.first.replyControl.isUpTop
-          ? 1
-          : 0,
+      protectedPrefix: hasUpTop && _firstBatch ? 1 : 0,
     );
   }
 
+  int _requestId = 0;
+  bool _firstBatch = false;
+  final _shownIds = <Int64>{};
+
+  // 切换排序打断旧请求。只有当前请求能更新游标、列表和加载状态。
   @override
-  Future<void> queryData([bool isRefresh = true]) {
-    if (isRefresh && sortByLikes.value) {
-      return _queryInitialLikePages();
-    }
-    return super.queryData(isRefresh);
-  }
-
-  /// 首次进入点赞排序时连续读取三页，合并后只排序、展示一次。
-  /// 后续滚动加载仍走 [CommonListController.queryData]，因此只对新批次
-  /// 内部排序并追加，不会把新评论插入用户已经读过的位置前。
-  Future<void> _queryInitialLikePages() async {
-    if (isLoading) return;
+  Future<void> queryData([bool isRefresh = true]) async {
+    if (isClosed || (!isRefresh && (isLoading || isEnd))) return;
+    final request = ++_requestId;
     isLoading = true;
+    if (isRefresh) {
+      page = 1;
+      isEnd = false;
+      hasUpTop = false;
+      cursorNext = null;
+      subjectControl = null;
+      paginationReply = null;
+      _shownIds.clear();
+    }
+    final limit = isRefresh && sortByLikes.value
+        ? _initialLikeSortPageCount
+        : 1;
     final merged = <ReplyInfo>[];
-    LoadingState<R>? loadError;
-
+    Error? failure;
     try {
-      for (
-        var index = 0;
-        index < _initialLikeSortPageCount && !isEnd;
-        index++
-      ) {
-        final res = await customGetData();
+      for (var index = 0; index < limit && !isEnd; index++) {
+        final LoadingState<R> res;
+        try {
+          res = await customGetData();
+        } catch (_) {
+          failure = const Error('评论加载失败，请重试');
+          break;
+        }
+        if (request != _requestId || isClosed) return;
         if (res case Success(:final response)) {
-          if (customHandleResponse(index == 0, res)) {
-            page++;
-            continue;
-          }
-          final dataList = getDataList(response);
-          if (dataList == null || dataList.isEmpty) {
+          if (customHandleResponse(isRefresh && index == 0, res)) return;
+          final items = getDataList(response);
+          if (items == null || items.isEmpty) {
             isEnd = true;
             break;
           }
-          merged.addAll(dataList);
+          for (final item in items) {
+            if (item.id == Int64.ZERO || _shownIds.add(item.id)) {
+              merged.add(item);
+            }
+          }
           page++;
         } else {
-          loadError = res;
+          failure = res is Error ? res : const Error('评论加载失败，请重试');
           break;
         }
       }
-
+      if (request != _requestId || isClosed) return;
+      if (merged.isEmpty && failure != null) {
+        if (isRefresh && !handleError(failure.errMsg)) {
+          loadingState.value = failure;
+        }
+        return;
+      }
       if (merged.isNotEmpty) {
+        _firstBatch = isRefresh;
         handleListResponse(merged);
+      }
+      if (isRefresh) {
         checkIsEnd(merged.length);
         loadingState.value = Success(merged);
-      } else if (loadError case Error(:final errMsg)) {
-        if (!handleError(errMsg)) {
-          loadingState.value = loadError;
-        }
-      } else {
-        loadingState.value = Success(merged);
+      } else if (loadingState.value.dataOrNull case final previous?) {
+        previous.addAll(merged);
+        checkIsEnd(previous.length);
+        loadingState.refresh();
       }
     } finally {
-      isLoading = false;
+      if (request == _requestId) isLoading = false;
     }
   }
 
-  /// 启用本地点赞排序。
-  ///
-  /// 开启时重新加载前三页并统一排序；之后每个新加载批次在内部排序并
-  /// 追加到末尾，所以不会把新出现的高赞评论插到用户已读位置前。
-  Future<void> selectLikeSort() async {
-    if (isLoading || sortByLikes.value) return;
-    sortByLikes.value = true;
-    await GStorage.setting.put(SettingBoxKey.replySortByLikes, true);
-    feedBack();
-    await onReload();
-  }
+  Future<void> selectLikeSort() => _selectSort(null);
 
-  /// 选择 B 站接口提供的“最热”或“最新”排序。
-  Future<void> selectServerSort(ReplySortType target) async {
-    if (isLoading || target == ReplySortType.select) return;
-    if (!sortByLikes.value && sortType.value == target) return;
-    sortByLikes.value = false;
-    sortType.value = target;
+  Future<void> selectServerSort(ReplySortType target) => _selectSort(target);
+
+  Future<void> _selectSort(ReplySortType? target) async {
+    if (target == ReplySortType.select) return;
+    final likes = target == null;
+    if (sortByLikes.value == likes && (likes || sortType.value == target)) {
+      return;
+    }
+    sortByLikes.value = likes;
+    if (!likes) sortType.value = target;
     mode = target == ReplySortType.time
         ? Mode.MAIN_LIST_TIME
         : Mode.MAIN_LIST_HOT;
-    await GStorage.setting.put(SettingBoxKey.replySortByLikes, false);
-    await GStorage.setting.put(SettingBoxKey.replySortType, target.index);
+    final reload = onReload();
+    await Future.wait([reload, saveSort(target)]);
+  }
+
+  @protected
+  Future<void> saveSort(ReplySortType? target) async {
     feedBack();
-    await onReload();
+    await GStorage.setting.putAll({
+      SettingBoxKey.replySortByLikes: target == null,
+      if (target != null) SettingBoxKey.replySortType: target.index,
+    });
   }
 
   @override
   void checkIsEnd(int length) {
     final count = this.count.value;
-    if (count != -1 && length >= count) {
+    if (count > 0 && length >= count) {
       isEnd = true;
     }
   }
@@ -181,14 +199,6 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     }
     isEnd = data.cursor.isEnd;
     return false;
-  }
-
-  @override
-  Future<void> onRefresh() {
-    cursorNext = null;
-    subjectControl = null;
-    paginationReply = null;
-    return super.onRefresh();
   }
 
   // 排序搜索评论

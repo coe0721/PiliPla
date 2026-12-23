@@ -1,3 +1,5 @@
+import 'dart:convert' show utf8;
+
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:path/path.dart' as path;
 
@@ -9,12 +11,29 @@ sealed class DataSource {
     required this.videoSource,
     required this.audioSource,
   });
+
+  String playbackUri(bool audioOnly, {bool backup = false}) {
+    final retry = backup && this is NetworkSource
+        ? this as NetworkSource
+        : null;
+    final video = retry?.backupVideo ?? videoSource;
+    final audio = retry?.backupAudio ?? audioSource;
+    if (audio == null || audio.isEmpty) return video;
+    if (audioOnly) return audio;
+    return 'edl://!no_chapters;%${utf8.encode(video).length}%$video;'
+        '!new_stream;!no_chapters;%${utf8.encode(audio).length}%$audio';
+  }
 }
 
 class NetworkSource extends DataSource {
+  final String? backupVideo;
+  final String? backupAudio;
+
   NetworkSource({
     required super.videoSource,
     required super.audioSource,
+    this.backupVideo,
+    this.backupAudio,
   });
 }
 

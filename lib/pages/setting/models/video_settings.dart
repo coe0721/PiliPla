@@ -168,7 +168,8 @@ List<SettingsModel> get videoSettings => [
   NormalModel(
     title: '视频同步',
     leading: const Icon(Icons.view_timeline_outlined),
-    getSubtitle: () => '当前：${Pref.videoSync}（此项即mpv的--video-sync）',
+    getSubtitle: () =>
+        Pref.adaptiveSync ? '自动（加速播放时跟随音频，常速时跟随显示器）' : '当前使用 ${Pref.videoSync}',
     onTap: _showVideoSyncDialog,
   ),
   NormalModel(
@@ -422,22 +423,29 @@ Future<void> _showVideoSyncDialog(
     context: context,
     builder: (context) => SelectDialog<String>(
       title: '视频同步',
-      value: Pref.videoSync,
-      values: const [
-        'audio',
-        'display-resample',
-        'display-resample-vdrop',
-        'display-resample-desync',
-        'display-tempo',
-        'display-vdrop',
-        'display-adrop',
-        'display-desync',
-        'desync',
-      ].map((e) => (e, e)).toList(),
+      value: Pref.adaptiveSync ? 'adaptive' : Pref.videoSync,
+      values: [
+        if (Platform.isAndroid) ('adaptive', '自动（加速时跟随音频）'),
+        ...const [
+          'audio',
+          'display-resample',
+          'display-resample-vdrop',
+          'display-resample-desync',
+          'display-tempo',
+          'display-vdrop',
+          'display-adrop',
+          'display-desync',
+          'desync',
+        ].map((e) => (e, e)),
+      ],
     ),
   );
   if (res != null) {
-    await GStorage.setting.put(SettingBoxKey.videoSync, res);
+    if (res == 'adaptive') {
+      await GStorage.setting.delete(SettingBoxKey.videoSync);
+    } else {
+      await GStorage.setting.put(SettingBoxKey.videoSync, res);
+    }
     setState();
   }
 }

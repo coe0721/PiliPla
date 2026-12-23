@@ -808,6 +808,19 @@ class HeaderControlState extends State<HeaderControl>
     required NativePlayer player,
   }) {
     final hwdec = player.getProperty('hwdec-current');
+    final decoder = switch (hwdec) {
+      '' => '尚未取得解码状态',
+      'no' => '软件解码',
+      _ => '硬件解码（$hwdec）',
+    };
+    final sync = player.getProperty('video-sync');
+    final dropped = player.getProperty('frame-drop-count');
+    final details = [
+      decoder,
+      '播放速度 ${player.state.rate}×',
+      if (sync.isNotEmpty) '同步方式 $sync',
+      if (dropped.isNotEmpty) '渲染丢帧 $dropped',
+    ].join('\n');
     final volume = player.getProperty('volume');
     showDialog(
       context: context,
@@ -824,6 +837,12 @@ class HeaderControlState extends State<HeaderControl>
               child: SingleChildScrollView(
                 child: Column(
                   children: [
+                    ListTile(
+                      dense: true,
+                      title: const Text('当前解码与播放状态'),
+                      subtitle: Text(details),
+                      onTap: () => Utils.copyText(details),
+                    ),
                     ListTile(
                       dense: true,
                       title: const Text("Resolution"),
@@ -877,12 +896,6 @@ class HeaderControlState extends State<HeaderControl>
                       title: const Text("Volume"),
                       subtitle: Text(volume),
                       onTap: () => Utils.copyText('Volume\n$volume'),
-                    ),
-                    ListTile(
-                      dense: true,
-                      title: const Text('hwdec'),
-                      subtitle: Text(hwdec),
-                      onTap: () => Utils.copyText('hwdec\n$hwdec'),
                     ),
                   ],
                 ),
@@ -984,14 +997,14 @@ class HeaderControlState extends State<HeaderControl>
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      title: Text(item.newDesc!),
+                      title: Text(item.newDesc ?? item.displayDesc ?? '其他画质'),
                       trailing: isCurr
                           ? Icon(
                               Icons.done,
                               color: theme.colorScheme.primary,
                             )
                           : Text(
-                              item.format!,
+                              item.format ?? '',
                               style: subTitleStyle,
                             ),
                     );
@@ -1064,7 +1077,7 @@ class HeaderControlState extends State<HeaderControl>
                       ),
                       title: Text(item.quality),
                       subtitle: Text(
-                        item.codecs!,
+                        item.codecs ?? '',
                         style: subTitleStyle,
                       ),
                       trailing: isCurr
@@ -1091,7 +1104,7 @@ class HeaderControlState extends State<HeaderControl>
     final videoFormat = videoInfo.supportFormats!;
 
     final list = videoFormat.firstWhere((e) => e.quality == firstCode).codecs;
-    if (list == null) {
+    if (list == null || list.isEmpty) {
       SmartDialog.showToast('当前视频不支持选择解码格式');
       return;
     }

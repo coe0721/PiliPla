@@ -23,6 +23,7 @@ abstract final class Api {
   // https://api.bilibili.com/pgc/player/web/v2/playurl?cid=104236640&bvid=BV13t411n7ex
   static const String pgcUrl = '/pgc/player/web/v2/playurl';
 
+  static const String ogvUrl = '/ogv/player/playview';
   static const String pugvUrl = '/pugv/player/web/playurl';
 
   static const String tvPlayUrl = '/x/tv/playurl';
