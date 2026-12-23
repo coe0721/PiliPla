@@ -1,6 +1,6 @@
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
-import 'package:PiliPlus/pages/common/reply_controller.dart';
+import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 

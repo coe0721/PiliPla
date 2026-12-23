@@ -51,12 +51,21 @@ List<SettingsModel> get qualitySettings => [
     defaultVal: true,
   ),
   PopupModel(
-    title: '未启用点赞排序时',
+    title: '未启用点赞排序时的主评论顺序',
     leading: const Icon(Icons.sort_outlined),
     value: () => Pref.replySortType,
     items: ReplySortType.values.take(2),
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.replySortType, value.index)
+        .whenComplete(setState),
+  ),
+  PopupModel(
+    title: '未启用点赞排序时的楼中楼顺序',
+    leading: const Icon(Icons.subdirectory_arrow_right_outlined),
+    value: () => Pref.reply2SortType,
+    items: ReplySortType.values.take(2),
+    onSelected: (value, setState) => GStorage.setting
+        .put(SettingBoxKey.reply2SortType, value.index)
         .whenComplete(setState),
   ),
   SwitchModel(

@@ -7,12 +7,12 @@
 <div align="center">
     <h1>PiliPla</h1>
 <div align="center">
-    
+
 ![GitHub repo size](https://img.shields.io/github/repo-size/coe0721/PiliPla)
 ![GitHub Repo stars](https://img.shields.io/github/stars/coe0721/PiliPla)
 ![GitHub all releases](https://img.shields.io/github/downloads/coe0721/PiliPla/total)
 </div>
-    <p>基于 PiliPlus 2.1.4 系列的搜索与评论体验优化版</p>
+    <p>基于 PiliPlus 2.2.1 正式版的搜索与评论体验优化版</p>
     
 <img src="assets/screenshots/510shots_so.png" width="32%" alt="home" />
 <img src="assets/screenshots/174shots_so.png" width="32%" alt="home" />
@@ -215,7 +215,7 @@
 
 ## 下载
 
-可以通过右侧release进行下载或拉取代码到本地进行编译
+可以从 [Releases](https://github.com/bggRGjQaUbCoE/PiliPlus/releases) 下载，或克隆仓库拉取代码后在本地编译。
 
 <br/>
 

@@ -1,10 +1,10 @@
 # PiliPla 搜索与评论排序优化版
 
-本目录基于 PiliPlus 官方仓库提交 `a85ae21c005da23ad53d93f2b76e25c1ecc32dfb` 修改。原始 `base.apk` 未被改动。
+本版本合入了 [PiliPlus 2.2.1 正式版](https://github.com/bggRGjQaUbCoE/PiliPlus/releases/tag/2.2.1) 的完整源码，基线为 `217fb54f51f6764176319bbdedab2a7522d75401`。
 
-## 2.1.4+6 播放更新
+## 2.2.1+7 播放更新
 
-- 保留 2.1.4 的界面，移植 [PiliPlus 上游](https://github.com/bggRGjQaUbCoE/PiliPlus) 的番剧与课程播放接口更新和 [Akamai 签名链接修复](https://github.com/bggRGjQaUbCoE/PiliPlus/commit/5b33aa18a)。
+- 使用上游 2.2.1 的界面、播放接口和播放器依赖。保留画质和音质菜单所需的元数据，播放和下载前再剔除没有可用地址的流。
 - 根据真实可用的视频流选择画质和编码。空响应尝试一次普通 1080P 请求。网络链接打开失败且没有播放进展时，优先用接口提供的备用链接重试一次。
 - Android 每次打开视频重新读取硬解设置。未单独配置时优先尝试 MediaCodec，再尝试复制模式。设备能否实际硬解取决于芯片、系统和视频编码。
 - “设置 → 音视频设置 → 视频同步”可选自动模式，加速时跟随音频。已手动指定同步方式的用户会保留原选择。播放器的“播放信息”顶部显示实际解码状态和可用的丢帧统计。
@@ -22,7 +22,7 @@
 ## 评论点赞排序
 
 - 视频、动态详情、专栏/音乐等共用评论页、独立评论页和楼中楼均显示“点赞 / 最热 / 最新”，“点赞”在原有两项左侧。
-- 首次连续预加载三页并统一按点赞数稳定降序；置顶评论保持第一。
+- 普通列表首次连续预加载最多三页并统一按点赞数稳定降序，置顶评论保持第一。线程式楼中楼保留父子关系。
 - 后续加载的每一批只在本批内部排序，再追加到旧内容末尾。因此新的高赞评论不会跳到你已经读过的位置前。
 - 同赞评论保持接口原顺序，减少视觉抖动。
 - 快速切换时只接收最后一次选择的结果。点赞取热门源，翻页按评论 ID 去重。
@@ -34,12 +34,15 @@
 - 仍使用 PiliPlus 原有的 B 站接口和登录存储方案。
 - 应用名称为“PiliPla”，Android 包名与原 PiliPlus 分开，可并存安装。
 - 检查更新仅访问 `coe0721/PiliPla` 的 GitHub Releases，不再跳转到上游仓库。
-- 推荐使用项目 `.fvmrc` 指定的 Flutter 3.47.4 构建：
+- 使用项目 `.fvmrc` 指定的 Flutter 3.47.9 和 JDK 17。请使用独立的 Flutter SDK 和依赖缓存，在获取依赖后按上游构建流程应用 Android 所需的补丁（见 `lib/scripts/patch.ps1`）。下列示例用于本地测试，覆盖安装还需要与旧版一致的签名。
 
 ```powershell
 flutter pub get
+# 在独立环境中应用 Android 所需补丁
 flutter test test/utils
-flutter build apk --release --no-tree-shake-icons
+$stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$revision = git rev-parse --short=9 HEAD
+flutter build apk --release --no-tree-shake-icons --dart-define=pili.name=2.2.1 --dart-define=pili.code=7 --dart-define=pili.time=$stamp --dart-define=pili.hash=$revision
 ```
 
 发布 APK 默认输出到 `build/app/outputs/flutter-apk/app-release.apk`。

@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
-import 'package:PiliPlus/pages/common/reply_controller.dart';
+import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
+import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -16,6 +17,10 @@ class _Replies extends ReplyController<MainListReply> {
   }
   @override
   int get sourceId => 1;
+  @override
+  int get oid => 1;
+  @override
+  int get replyType => 1;
   @override
   Future<void> saveSort(ReplySortType? target) async {}
   final requests = <Completer<LoadingState<MainListReply>>>[];
@@ -33,6 +38,7 @@ class _Replies extends ReplyController<MainListReply> {
       Success(
         MainListReply(
           cursor: CursorReply(next: Int64(index + 1), isEnd: end),
+          paginationReply: FeedPaginationReply(nextOffset: '${index + 1}'),
           replies: likes.map((n) => ReplyInfo(id: Int64(n), like: Int64(n))),
         ),
       ),
@@ -60,7 +66,7 @@ void main() {
       c.answer(0, [15], end: true);
       await old;
       expect(c.likes, [8, 2]);
-      expect(c.cursorNext, Int64(3));
+      expect(c.nextOffset, '3');
       expect(c.isLoading, isFalse);
     });
   }
@@ -87,6 +93,7 @@ void main() {
       Success(
         MainListReply(
           upTop: ReplyInfo(id: Int64(1), like: Int64(1)),
+          paginationReply: FeedPaginationReply(nextOffset: '1'),
           replies: [ReplyInfo(id: Int64(8), like: Int64(8))],
         ),
       ),
@@ -100,6 +107,37 @@ void main() {
     c.answer(3, [4, 99], end: true);
     await more;
     expect(c.likes, [1, 8, 6, 5, 99, 4]);
+  });
+
+  test('折叠回复在本批去重并排序，不影响已读位置', () async {
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, [7, 5], end: true);
+    await first;
+    c.appendFoldedReplies([
+      for (final n in [4, 99, 5]) ReplyInfo(id: Int64(n), like: Int64(n)),
+    ]);
+    expect(c.likes, [7, 5, 99, 4]);
+  });
+
+  test('服务端重复返回同一游标时停止翻页', () async {
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, [3, 5]);
+    await Future<void>.delayed(Duration.zero);
+    c.requests.last.complete(
+      Success(
+        MainListReply(
+          paginationReply: FeedPaginationReply(nextOffset: '1'),
+          replies: [ReplyInfo(id: Int64(9), like: Int64(9))],
+        ),
+      ),
+    );
+    await first;
+    await c.queryData(false);
+    expect(c.isEnd, isTrue);
+    expect(c.requests, hasLength(2));
+    expect(c.likes, [9, 5, 3]);
   });
 
   test('网络异常后可以切换排序重试', () async {
