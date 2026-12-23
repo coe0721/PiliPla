@@ -758,7 +758,7 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
       child: HttpError(
         isSliver: false,
         errMsg: errMsg,
-        onReload: controller.onReload,
+        onReload: onReload ?? controller.onReload,
       ),
     );
   }

@@ -806,6 +806,16 @@ abstract final class Pref {
   static bool get replySortByLikes =>
       _setting.get(SettingBoxKey.replySortByLikes, defaultValue: true);
 
+  static const defaultReplyLikePages = 5;
+  static const maxReplyLikePages = 20;
+
+  static int get replyLikePages {
+    final value = _setting.get(SettingBoxKey.replyLikePages);
+    return value is int
+        ? value.clamp(1, maxReplyLikePages)
+        : defaultReplyLikePages;
+  }
+
   static ReplySortType get reply2SortType =>
       ReplySortType.values[_setting.get(
         SettingBoxKey.reply2SortType,

@@ -45,10 +45,17 @@ List<SettingsModel> get qualitySettings => [
   ),
   const SwitchModel(
     title: '默认启用评论点赞排序',
-    subtitle: '首次预加载3页统一排序；之后每批高赞优先并追加，避免阅读位置跳动',
+    subtitle: '首批统一按点赞数排序，后续每批高赞优先，追加到末尾',
     leading: Icon(Icons.thumb_up_alt_outlined),
     setKey: SettingBoxKey.replySortByLikes,
     defaultVal: true,
+  ),
+  NormalModel(
+    title: '点赞排序首批页数',
+    leading: const Icon(Icons.layers_outlined),
+    getSubtitle: () =>
+        '当前最多 ${Pref.replyLikePages} 页，可填 1–${Pref.maxReplyLikePages} 页。页数越多，首次等待越久',
+    onTap: _showReplyLikePagesDialog,
   ),
   PopupModel(
     title: '未启用点赞排序时的主评论顺序',
@@ -150,6 +157,26 @@ Future<void> _showSearchLikeRatioDialog(
   await GStorage.setting.put(SettingBoxKey.searchFilterMinLikePermille, value);
   setState();
   SmartDialog.showToast('设置成功');
+}
+
+Future<void> _showReplyLikePagesDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final pages = await _showIntegerInputDialog(
+    context: context,
+    title: '点赞排序首批页数',
+    initialValue: Pref.replyLikePages,
+    suffix: '页',
+    min: 1,
+    max: Pref.maxReplyLikePages,
+    hint: '1–${Pref.maxReplyLikePages} 页，默认 ${Pref.defaultReplyLikePages} 页',
+  );
+  if (pages == null) return;
+  await GStorage.setting.put(SettingBoxKey.replyLikePages, pages);
+  if (!context.mounted) return;
+  setState();
+  SmartDialog.showToast('下次打开或刷新评论时生效');
 }
 
 Future<void> _showReplyLikeThresholdDialog(

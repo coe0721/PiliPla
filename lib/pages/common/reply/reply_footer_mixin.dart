@@ -62,6 +62,13 @@ mixin ReplyFooterMixin<T extends StatefulWidget, R> on State<T> {
   }
 
   Widget emptyWidget() {
+    if (controller.canContinueEmptyBatch) {
+      return HttpError(
+        errMsg: '本批没有可显示的评论',
+        btnText: '继续加载',
+        onReload: controller.onLoadMore,
+      );
+    }
     return HttpError(
       errMsg: '还没有评论',
       onReload: controller.onReload,

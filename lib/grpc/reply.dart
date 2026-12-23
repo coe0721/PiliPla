@@ -110,6 +110,7 @@ abstract final class ReplyGrpc {
     Int64? rpid,
     required Mode mode,
     required String? offset,
+    bool skipEmptyPages = true,
     // Int64? cursorNext,
   }) async {
     final res = await GrpcReq.request(
@@ -148,15 +149,16 @@ abstract final class ReplyGrpc {
         });
       }
 
-      if (response.replies.isEmpty && !response.hasUpTop()) {
-        final offset = response.paginationReply.nextOffset;
-        if (offset.isNotEmpty && !response.cursor.isEnd) {
+      // 点赞首批由控制器逐页计数，过滤后为空的页也占一页。
+      if (skipEmptyPages && response.replies.isEmpty && !response.hasUpTop()) {
+        final next = response.paginationReply.nextOffset;
+        if (next.isNotEmpty && next != offset && !response.cursor.isEnd) {
           return mainList(
             type: type,
             oid: oid,
             rpid: rpid,
             mode: mode,
-            offset: offset,
+            offset: next,
           );
         }
       }

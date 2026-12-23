@@ -44,5 +44,6 @@ abstract class CommonDynController extends ReplyController<MainListReply>
     rpid: rootRpId,
     mode: mode,
     offset: nextOffset,
+    skipEmptyPages: skipEmptyPages,
   );
 }

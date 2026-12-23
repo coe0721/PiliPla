@@ -54,7 +54,7 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
   void initState() {
     super.initState();
     controller = Get.find<VideoReplyController>(tag: heroTag);
-    if (controller.loadingState.value is Loading) {
+    if (!controller.isLoading && controller.loadingState.value is Loading) {
       controller.queryData();
     }
   }

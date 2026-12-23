@@ -22,7 +22,7 @@
 ## 评论点赞排序
 
 - 视频、动态详情、专栏/音乐等共用评论页、独立评论页和楼中楼均显示“点赞 / 最热 / 最新”，“点赞”在原有两项左侧。
-- 普通列表首次连续预加载最多三页并统一按点赞数稳定降序，置顶评论保持第一。线程式楼中楼保留父子关系。
+- 在“设置 → 搜索与评论 → 点赞排序首批页数”可手填 1–20 页，默认 5 页。下次打开或刷新评论时生效。首批逐页请求后统一按点赞数稳定降序，置顶评论保持第一。页数越多，首批等待越久。每页条数由接口决定，到末页会提前结束。线程式楼中楼保留父子关系。
 - 后续加载的每一批只在本批内部排序，再追加到旧内容末尾。因此新的高赞评论不会跳到你已经读过的位置前。
 - 同赞评论保持接口原顺序，减少视觉抖动。
 - 快速切换时只接收最后一次选择的结果。点赞取热门源，翻页按评论 ID 去重。
@@ -42,7 +42,7 @@ flutter pub get
 flutter test test/utils
 $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $revision = git rev-parse --short=9 HEAD
-flutter build apk --release --no-tree-shake-icons --dart-define=pili.name=2.2.1 --dart-define=pili.code=7 --dart-define=pili.time=$stamp --dart-define=pili.hash=$revision
+flutter build apk --release --no-tree-shake-icons --dart-define=pili.name=2.2.1 --dart-define=pili.code=8 --dart-define=pili.time=$stamp --dart-define=pili.hash=$revision
 ```
 
 发布 APK 默认输出到 `build/app/outputs/flutter-apk/app-release.apk`。

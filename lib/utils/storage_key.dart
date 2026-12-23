@@ -62,6 +62,7 @@ abstract final class SettingBoxKey {
       replySortType = 'replySortType',
       reply2SortType = 'reply2SortType',
       replySortByLikes = 'replySortByLikes',
+      replyLikePages = 'replyLikePages',
       defaultDynamicType = 'defaultDynamicType',
       showDynInteraction = 'showDynInteraction',
       enableHotKey = 'enableHotKey',

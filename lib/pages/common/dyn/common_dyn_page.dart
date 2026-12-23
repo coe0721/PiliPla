@@ -205,9 +205,10 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
           );
         }
 
+        final more = controller.canContinueEmptyBatch;
         final child = httpError(
-          errMsg: '还没有评论',
-          onReload: controller.onReload,
+          errMsg: more ? '本批没有可显示的评论，点击继续加载' : '还没有评论',
+          onReload: more ? controller.onLoadMore : controller.onReload,
         );
         if (controller.voteCard case final voteCard?) {
           return SliverMainAxisGroup(
@@ -250,7 +251,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
   Widget httpError({String? errMsg, VoidCallback? onReload}) {
     return HttpError(
       errMsg: errMsg,
-      onReload: controller.onReload,
+      onReload: onReload ?? controller.onReload,
     );
   }
 

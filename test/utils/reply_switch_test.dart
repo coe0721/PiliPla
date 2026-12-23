@@ -1,13 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:hive_ce/hive.dart';
 
 class _Replies extends ReplyController<MainListReply> {
   _Replies() {
@@ -50,6 +55,104 @@ class _Replies extends ReplyController<MainListReply> {
 }
 
 void main() {
+  late Directory temp;
+  const key = SettingBoxKey.replyLikePages;
+  setUpAll(() async {
+    temp = await Directory.systemTemp.createTemp('pilipla-replies-');
+    Hive.init(temp.path);
+    GStorage.setting = await Hive.openBox('setting');
+  });
+  setUp(() => GStorage.setting.clear());
+  tearDownAll(() async {
+    await Hive.close();
+    await temp.delete(recursive: true);
+  });
+
+  test('未配置默认5页，异常配置回退或限制在1至20页', () async {
+    expect(Pref.replyLikePages, 5);
+    await GStorage.setting.put(key, 'bad');
+    expect(Pref.replyLikePages, 5);
+    await GStorage.setting.put(key, 0);
+    expect(Pref.replyLikePages, 1);
+    await GStorage.setting.put(key, 99);
+    expect(Pref.replyLikePages, 20);
+  });
+
+  for (final pages in [1, 5, 8, 20]) {
+    test('首批按设置请求 $pages 页，后续只加载一页且不插队', () async {
+      if (pages != 5) await GStorage.setting.put(key, pages);
+      final c = _Replies();
+      final first = c.queryData();
+      for (var i = 0; i < pages; i++) {
+        expect(c.skipEmptyPages, isFalse);
+        c.answer(i, [i + 1]);
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(c.requests, hasLength(pages));
+      await first;
+      expect(c.likes, List.generate(pages, (i) => pages - i));
+      final next = c.queryData(false);
+      expect(c.skipEmptyPages, isTrue);
+      c.answer(pages, [30, 90]);
+      await next;
+      expect(c.likes.last, 30);
+      expect(c.likes[pages], 90);
+      expect(c.requests, hasLength(pages + 1));
+    });
+  }
+
+  test('刷新重新读取设置，空页计入首批，遇末页停止', () async {
+    await GStorage.setting.put(key, 2);
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, []);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(1, [7]);
+    await first;
+    expect(c.likes, [7]);
+    await GStorage.setting.put(key, 20);
+    final refreshed = c.onRefresh();
+    c.answer(2, [2]);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(3, [3]);
+    await Future<void>.delayed(Duration.zero);
+    c.answer(4, [9], end: true);
+    await refreshed;
+    expect(c.likes, [9, 3, 2]);
+    expect(c.requests, hasLength(5));
+  });
+
+  test('首批全空时能从下页继续，不会一直重载第一页', () async {
+    await GStorage.setting.put(key, 1);
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, []);
+    await first;
+    expect(c.canContinueEmptyBatch, isTrue);
+    expect(c.nextOffset, '1');
+    final more = c.onLoadMore();
+    c.answer(1, [2, 7], end: true);
+    await more;
+    expect(c.likes, [7, 2]);
+    expect(c.canContinueEmptyBatch, isFalse);
+  });
+
+  test('20页预加载途中切换到最新，旧结果不覆盖，也不再请求下一页', () async {
+    await GStorage.setting.put(key, 20);
+    final c = _Replies();
+    final first = c.queryData();
+    c.answer(0, [5]);
+    await Future<void>.delayed(Duration.zero);
+    final latest = c.selectServerSort(ReplySortType.time);
+    expect(c.skipEmptyPages, isTrue);
+    c.answer(2, [3, 9]);
+    await latest;
+    c.answer(1, [100]);
+    await first;
+    expect(c.likes, [3, 9]);
+    expect(c.requests, hasLength(3));
+  });
+
   for (final sort in [ReplySortType.hot, ReplySortType.time]) {
     test('点赞→$sort→点赞，只接受最后一次选择', () async {
       final c = _Replies();
@@ -72,6 +175,7 @@ void main() {
   }
 
   test('前三页去重合并，后到的高赞留在新批次', () async {
+    await GStorage.setting.put(key, 3);
     final c = _Replies();
     final first = c.queryData();
     c.answer(0, [3, 5]);
@@ -87,6 +191,7 @@ void main() {
   });
 
   test('置顶标记缺失仍保留置顶，追加批次的首条不受保护', () async {
+    await GStorage.setting.put(key, 3);
     final c = _Replies();
     final first = c.queryData();
     c.requests.first.complete(

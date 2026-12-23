@@ -32,5 +32,6 @@ class MainReplyController extends ReplyController<MainListReply>
     oid: oid,
     mode: mode,
     offset: nextOffset,
+    skipEmptyPages: skipEmptyPages,
   );
 }

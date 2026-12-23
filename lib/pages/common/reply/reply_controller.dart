@@ -102,8 +102,6 @@ mixin ReplyLocateMixin<T>
 abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
   ReplyController({int count = -1}) : count = RxInt(count);
 
-  static const int _initialLikeSortPageCount = 3;
-
   int get oid;
   int get replyType;
 
@@ -157,6 +155,9 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
   int _requestId = 0;
   int get replyRequestId => _requestId;
   bool _firstBatch = false;
+  bool get skipEmptyPages => !_firstBatch || !sortByLikes.value;
+  bool get canContinueEmptyBatch =>
+      sortByLikes.value && !isEnd && nextOffset?.isNotEmpty == true;
   final _shownIds = <Int64>{};
 
   void appendFoldedReplies(Iterable<ReplyInfo> items) {
@@ -180,6 +181,7 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     if (isClosed || (!isRefresh && (isLoading || isEnd))) return;
     final request = ++_requestId;
     isLoading = true;
+    _firstBatch = isRefresh;
     if (isRefresh) {
       page = 1;
       isEnd = false;
@@ -188,12 +190,11 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
       subjectControl = null;
       _shownIds.clear();
     }
-    final limit = isRefresh && sortByLikes.value
-        ? _initialLikeSortPageCount
-        : 1;
     final merged = <ReplyInfo>[];
     Error? failure;
     try {
+      final limit = isRefresh && sortByLikes.value ? Pref.replyLikePages : 1;
+      final offsets = <String>{};
       for (var index = 0; index < limit && !isEnd; index++) {
         final LoadingState<R> res;
         try {
@@ -205,6 +206,9 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
         if (request != _requestId || isClosed) return;
         if (res case Success(:final response)) {
           if (customHandleResponse(isRefresh && index == 0, res)) return;
+          if (nextOffset case final offset?) {
+            if (!offsets.add(offset)) isEnd = true;
+          }
           final items = getDataList(response);
           if (items == null || items.isEmpty) {
             if (isEnd) break;
@@ -216,6 +220,7 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
               merged.add(item);
             }
           }
+          if (isRefresh) checkIsEnd(merged.length);
           page++;
         } else {
           failure = res is Error ? res : const Error('评论加载失败，请重试');
@@ -230,7 +235,6 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
         return;
       }
       if (merged.isNotEmpty) {
-        _firstBatch = isRefresh;
         handleListResponse(merged);
       }
       if (isRefresh) {
